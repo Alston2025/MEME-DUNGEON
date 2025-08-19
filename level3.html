@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MEME地牢 - 第三關 Boss 關</title>
+  <style>
+    html, body { margin:0; height:100%; background:#111; overflow:hidden; }
+    #game { display:block; background:#1b1b1b; }
+    .ui { position:fixed; left:12px; top:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#f5f5f5; user-select:none; text-shadow:0 2px 6px rgba(0,0,0,.6); font-weight:600; }
+    .title { position:fixed; right:12px; top:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#f5f5f5; user-select:none; text-shadow:0 2px 8px rgba(0,0,0,.7); font-size:20px; letter-spacing:2px; background:linear-gradient(135deg, #2c2c2c, #1a1a1a); padding:6px 10px; border-radius:12px; border:1px solid #2a2a2a; }
+    .hint { position:fixed; left:12px; bottom:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#cfcfcf; opacity:.9; font-size:13px; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div class="ui" id="hp"></div>
+  <div class="title">MEME地牢 - 第三關 Boss 關</div>
+  <div class="hint">WASD 移動・滑鼠瞄準・點擊射擊｜擊敗 Boss 通關</div>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width = window.innerWidth;
+    let H = canvas.height = window.innerHeight;
+    window.addEventListener('resize', ()=>{ W=canvas.width=window.innerWidth; H=canvas.height=window.innerHeight; });
+
+    const hpUI = document.getElementById('hp');
+    function hearts(n){ return '♥'.repeat(Math.max(0,n)); }
+
+    // --- Images ---
+    const playerImg = new Image(); playerImg.src = 'player.png';
+    const bossImg = new Image(); bossImg.src = 'boss.png';
+
+    // --- Player ---
+    const player = { x:W/2, y:H-100, r:14, speed:3.2, hp:5, ifr:0 };
+    const keys = {};
+    window.addEventListener('keydown', e=> keys[e.key.toLowerCase()] = true);
+    window.addEventListener('keyup', e=> keys[e.key.toLowerCase()] = false);
+    let mouse = {x:W/2, y:H/2, down:false};
+    canvas.addEventListener('mousemove', e=>{ mouse.x=e.clientX; mouse.y=e.clientY; });
+    canvas.addEventListener('mousedown', ()=> mouse.down=true);
+    canvas.addEventListener('mouseup', ()=> mouse.down=false);
+
+    // --- Bullets ---
+    const bullets = [];
+    function shoot(){
+      const dx = mouse.x - player.x;
+      const dy = mouse.y - player.y;
+      const len = Math.hypot(dx,dy)||1;
+      const v = 7.5;
+      bullets.push({ x:player.x, y:player.y, vx: dx/len*v, vy: dy/len*v, r:4, life:900 });
+    }
+    let shotCooldown = 0;
+
+    // --- Boss ---
+    const boss = { x:W/2, y:150, r:40, hp:30, speed:1.5, attackCD:0 };
+    const bossBullets = [];
+
+    function bossShoot(){
+      const num = 8; // 八方向彈幕
+      for(let i=0;i<num;i++){
+        const angle = (i/num)*Math.PI*2;
+        const speed = 4.5;
+        bossBullets.push({ 
+          x: boss.x, y: boss.y, 
+          vx: Math.cos(angle)*speed, 
+          vy: Math.sin(angle)*speed, 
+          r:6 
+        });
+      }
+    }
+
+    // --- Helper ---
+    function circleRectCollide(cx,cy,cr,rect){
+      const rx = Math.max(rect.x, Math.min(cx, rect.x+rect.w));
+      const ry = Math.max(rect.y, Math.min(cy, rect.y+rect.h));
+      return ((cx-rx)**2 + (cy-ry)**2) <= cr**2;
+    }
+
+    function movePlayer(dx,dy){
+      const step=1;
+      const steps=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/step);
+      for(let i=0;i<steps;i++){
+        const sx=dx/steps, sy=dy/steps;
+        player.x+=sx; player.y+=sy;
+        // 邊界碰撞
+        if(player.x<player.r) player.x=player.r;
+        if(player.x>W-player.r) player.x=W-player.r;
+        if(player.y<player.r) player.y=player.r;
+        if(player.y>H-player.r) player.y=H-player.r;
+      }
+    }
+
+    // --- Update ---
+    function update(){
+      // 玩家移動
+      let dx=0, dy=0;
+      if(keys['w']) dy-=1; if(keys['s']) dy+=1;
+      if(keys['a']) dx-=1; if(keys['d']) dx+=1;
+      if(dx||dy){ const l=Math.hypot(dx,dy); dx/=l; dy/=l; }
+      movePlayer(dx*player.speed, dy*player.speed);
+
+      // 玩家射擊
+      if(shotCooldown>0) shotCooldown--;
+      if(mouse.down && shotCooldown<=0){ shoot(); shotCooldown=10; }
+
+      // 玩家子彈更新
+      for(let i=bullets.length-1;i>=0;i--){
+        const b = bullets[i];
+        b.x+=b.vx; b.y+=b.vy; b.life--;
+        if(b.x<0||b.x>W||b.y<0||b.y>H||b.life<=0){ bullets.splice(i,1); continue; }
+        // 撞到Boss
+        const dist=Math.hypot(b.x-boss.x,b.y-boss.y);
+        if(dist<=b.r+boss.r){ boss.hp--; bullets.splice(i,1); }
+      }
+
+      // Boss AI 移動 (左右小幅擺動)
+      boss.x += Math.sin(Date.now()/1000)*boss.speed;
+      if(boss.attackCD>0) boss.attackCD--;
+      else{ bossShoot(); boss.attackCD=90; }
+
+      // Boss 子彈更新
+      for(let i=bossBullets.length-1;i>=0;i--){
+        const b=bossBullets[i];
+        b.x+=b.vx; b.y+=b.vy;
+        if(b.x<0||b.x>W||b.y<0||b.y>H){ bossBullets.splice(i,1); continue; }
+        // 撞到玩家
+        if(Math.hypot(b.x-player.x,b.y-player.y)<=b.r+player.r){
+          if(player.ifr<=0){ player.hp--; player.ifr=60; }
+          bossBullets.splice(i,1);
+        }
+      }
+
+      if(player.ifr>0) player.ifr--;
+
+      // 玩家死亡
+      if(player.hp<=0){ alert('你被打倒了！再試一次。'); window.location.reload(); }
+
+      // Boss死亡 -> 通關
+      if(boss.hp<=0){ alert('恭喜！你打倒了 Boss，通關！'); window.location.reload(); }
+    }
+
+    // --- Render ---
+    function render(){
+      ctx.clearRect(0,0,W,H);
+
+      // 玩家
+      if(playerImg.complete){ 
+        const size=player.r*2;
+        ctx.save(); ctx.globalAlpha=player.ifr>0?0.4:1;
+        ctx.drawImage(playerImg,player.x-player.r,player.y-player.r,size,size);
+        ctx.restore();
+      }
+
+      // 玩家子彈
+      ctx.fillStyle='#f8f8f8';
+      for(const b of bullets){ ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); }
+
+      // Boss
+      if(bossImg.complete){ 
+        const size=boss.r*2; 
+        ctx.drawImage(bossImg,boss.x-boss.r,boss.y-boss.r,size,size); 
+      }
+
+      // Boss 子彈
+      ctx.fillStyle='#ffcc00';
+      for(const b of bossBullets){ ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); }
+
+      // HP
+      hpUI.textContent = '血量 ' + hearts(player.hp) + '｜Boss HP: ' + boss.hp;
+    }
+
+    function loop(){ update(); render(); requestAnimationFrame(loop); }
+    loop();
+  </script>
+</body>
+</html>

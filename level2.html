@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>MEME地牢 - 第二關</title>
+  <style>
+    html, body { margin:0; height:100%; background:#111; overflow:hidden; }
+    #game { display:block; background:#1b1b1b; }
+    .ui { position:fixed; left:12px; top:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#f5f5f5; user-select:none; text-shadow:0 2px 6px rgba(0,0,0,.6); font-weight:600; }
+    .title { position:fixed; right:12px; top:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#f5f5f5; user-select:none; text-shadow:0 2px 8px rgba(0,0,0,.7); font-size:20px; letter-spacing:2px; background:linear-gradient(135deg, #2c2c2c, #1a1a1a); padding:6px 10px; border-radius:12px; border:1px solid #2a2a2a; }
+    .hint { position:fixed; left:12px; bottom:10px; z-index:10; font-family: system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif; color:#cfcfcf; opacity:.9; font-size:13px; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div class="ui" id="hp"></div>
+  <div class="title">MEME地牢 - 第二關</div>
+  <div class="hint">WASD 移動・滑鼠瞄準・點擊射擊｜擊敗所有敵人開啟出口 → 進入第三關</div>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width = window.innerWidth;
+    let H = canvas.height = window.innerHeight;
+    window.addEventListener('resize', ()=>{
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+    });
+
+    const hpUI = document.getElementById('hp');
+    function hearts(n) { return '♥'.repeat(Math.max(0, n)); }
+
+    // --- Images ---
+    const playerImg = new Image(); 
+    playerImg.src = 'player.png';
+    const enemyImg = new Image(); 
+    enemyImg.src = 'enemy.gif'; // <- 改成 GIF
+
+    // --- Map ---
+    const TILE = 64;
+    const walls = [];
+    function addWall(x,y,w,h){ walls.push({x,y,w,h}); }
+
+    // 外框
+    addWall(0,0,W,32); addWall(0,H-32,W,32); addWall(0,0,32,H); addWall(W-32,0,32,H);
+
+    // 房間
+    const roomW = Math.min(W-160, 14*TILE);
+    const roomH = Math.min(H-160, 9*TILE);
+    const roomX = (W-roomW)/2;
+    const roomY = (H-roomH)/2;
+
+    // 四周牆壁
+    addWall(roomX, roomY, roomW, 24);
+    addWall(roomX, roomY+roomH-24, roomW, 24);
+    addWall(roomX, roomY, 24, roomH);
+    addWall(roomX+roomW-24, roomY, 24, roomH);
+
+    // 中間障礙
+    addWall(roomX+roomW*0.2, roomY+roomH*0.3, 24, roomH*0.5);
+    addWall(roomX+roomW*0.5, roomY+roomH*0.1, 24, roomH*0.8);
+    addWall(roomX+roomW*0.7, roomY+roomH*0.4, 24, roomH*0.5);
+    addWall(roomX+roomW*0.35, roomY+roomH*0.55, 160, 24);
+
+    // Exit door
+    const exitDoor = { x: roomX+roomW-60, y: roomY+roomH*0.45, w: 36, h: 72, open:false };
+
+    // --- Player ---
+    const player = { x: roomX+60, y: roomY+roomH*0.5, r:14, speed:3.2, hp:5, ifr:0 };
+    const keys = {};
+    window.addEventListener('keydown', e=> keys[e.key.toLowerCase()] = true);
+    window.addEventListener('keyup', e=> keys[e.key.toLowerCase()] = false);
+
+    let mouse = {x:W/2, y:H/2, down:false};
+    canvas.addEventListener('mousemove', e=> { mouse.x = e.clientX; mouse.y = e.clientY; });
+    canvas.addEventListener('mousedown', ()=> mouse.down = true);
+    canvas.addEventListener('mouseup', ()=> mouse.down = false);
+
+    // --- Bullets ---
+    const bullets = [];
+    function shoot(){
+      const dx = mouse.x - player.x;
+      const dy = mouse.y - player.y;
+      const len = Math.hypot(dx,dy)||1;
+      const v = 7.5;
+      bullets.push({ x:player.x, y:player.y, vx: v*dx/len, vy: v*dy/len, r:4, life:900 });
+    }
+    let shotCooldown = 0;
+
+    // --- Enemies ---
+    function makeEnemy(x,y){ return { x, y, r:14, hp:4, speed:2.4, hitCD:0 }; }
+    const enemies = [
+      makeEnemy(roomX+roomW*0.3, roomY+roomH*0.25),
+      makeEnemy(roomX+roomW*0.6, roomY+roomH*0.2),
+      makeEnemy(roomX+roomW*0.7, roomY+roomH*0.6),
+      makeEnemy(roomX+roomW*0.45, roomY+roomH*0.75),
+      makeEnemy(roomX+roomW*0.25, roomY+roomH*0.55),
+    ];
+
+    // --- Helpers ---
+    function rectsIntersect(a,b){ return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+    function circleRectCollide(cx,cy,cr, rect){
+      const rx = Math.max(rect.x, Math.min(cx, rect.x+rect.w));
+      const ry = Math.max(rect.y, Math.min(cy, rect.y+rect.h));
+      return ( (cx-rx)**2 + (cy-ry)**2 ) <= cr**2;
+    }
+    function moveWithCollisions(ent, dx, dy){
+      const step = 1;
+      const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))/step);
+      for(let i=0;i<steps;i++){
+        const sx = dx/steps, sy = dy/steps;
+        ent.x += sx;
+        for(const w of walls){ if(circleRectCollide(ent.x, ent.y, ent.r, w)){ ent.x -= sx; break; } }
+        ent.y += sy;
+        for(const w of walls){ if(circleRectCollide(ent.x, ent.y, ent.r, w)){ ent.y -= sy; break; } }
+      }
+    }
+
+    // --- Main Loop ---
+    function update(){
+      let dx=0, dy=0;
+      if(keys['w']) dy -= 1;
+      if(keys['s']) dy += 1;
+      if(keys['a']) dx -= 1;
+      if(keys['d']) dx += 1;
+      if(dx||dy){ const l=Math.hypot(dx,dy); dx/=l; dy/=l; }
+      moveWithCollisions(player, dx*player.speed, dy*player.speed);
+
+      if(shotCooldown>0) shotCooldown--;
+      if(mouse.down && shotCooldown<=0){ shoot(); shotCooldown = 10; }
+
+      for(let i=bullets.length-1;i>=0;i--){
+        const b = bullets[i]; b.x+=b.vx; b.y+=b.vy; b.life--;
+        let hitWall=false; for(const w of walls){ if(circleRectCollide(b.x,b.y,b.r,w)){ hitWall=true; break; } }
+        if(hitWall||b.life<=0){ bullets.splice(i,1); continue; }
+        for(let j=enemies.length-1;j>=0;j--){
+          const e = enemies[j];
+          if(Math.hypot(b.x-e.x,b.y-e.y)<=b.r+e.r){ e.hp--; bullets.splice(i,1); if(e.hp<=0) enemies.splice(j,1); break; }
+        }
+      }
+
+      for(const e of enemies){
+        const dx = player.x - e.x;
+        const dy = player.y - e.y;
+        const l = Math.hypot(dx,dy)||1;
+        moveWithCollisions(e, dx/l*e.speed*0.9, dy/l*e.speed*0.9);
+        if(e.hitCD>0) e.hitCD--;
+        if(Math.hypot(player.x-e.x, player.y-e.y)<=player.r+e.r && player.ifr<=0){ player.hp--; player.ifr=60; e.hitCD=20; }
+      }
+      if(player.ifr>0) player.ifr--;
+
+      if(enemies.length===0) exitDoor.open = true;
+
+      const playerAABB = {x:player.x-player.r, y:player.y-player.r, w:player.r*2, h:player.r*2};
+      const doorAABB = {x:exitDoor.x, y:exitDoor.y, w:exitDoor.w, h:exitDoor.h};
+      if(exitDoor.open && rectsIntersect(playerAABB, doorAABB)){
+      window.location.href = 'level3.html'; // 修改這裡
+    }
+
+      if(player.hp<=0){ alert('你被打倒了！再試一次。'); window.location.reload(); }
+    }
+
+    function drawGrid(){
+      ctx.save();
+      ctx.lineWidth = 1; ctx.globalAlpha = 0.12;
+      for(let x=0;x<W;x+=TILE){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.strokeStyle='#f0f0f0'; ctx.stroke(); }
+      for(let y=0;y<H;y+=TILE){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.strokeStyle='#f0f0f0'; ctx.stroke(); }
+      ctx.restore();
+    }
+
+    function render(){
+      ctx.clearRect(0,0,W,H);
+      drawGrid();
+
+      ctx.fillStyle='#2a2a2a';
+      for(const w of walls){ ctx.fillRect(w.x,w.y,w.w,w.h); }
+
+      ctx.fillStyle=exitDoor.open ? '#2ecc71' : '#8e44ad';
+      ctx.fillRect(exitDoor.x,exitDoor.y,exitDoor.w,exitDoor.h);
+
+      ctx.fillStyle='#f8f8f8';
+      for(const b of bullets){ ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); }
+
+      // enemies -> GIF
+      for(const e of enemies){ 
+        if(!enemyImg.complete) continue; 
+        const size = e.r*2; 
+        ctx.drawImage(enemyImg, e.x - e.r, e.y - e.r, size, size); 
+      }
+
+      // player -> PNG
+      if(playerImg.complete){ 
+        const size = player.r*2; 
+        ctx.save(); 
+        ctx.globalAlpha = player.ifr>0?0.4:1; 
+        ctx.drawImage(playerImg, player.x-player.r, player.y-player.r, size, size); 
+        ctx.restore(); 
+      }
+
+      hpUI.textContent = '血量 ' + hearts(player.hp);
+    }
+
+    function loop(){ update(); render(); requestAnimationFrame(loop); }
+    loop();
+  </script>
+</body>
+</html>
